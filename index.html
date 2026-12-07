@@ -6,44 +6,67 @@
 <style>
 html,body{margin:0;height:100%;background:#0b1026;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;font-family:system-ui,sans-serif}
 body{display:flex;flex-direction:column;height:100dvh}
-#cam{position:relative;flex:0 0 40%;display:none;background:#000}
+#cam{background:#000;overflow:hidden;box-sizing:border-box}
 #cam video,#cam canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1);object-fit:fill}
+body.top #cam{position:relative;flex:0 0 40%}
+body.float #cam{position:fixed;top:34px;right:8px;width:var(--w,24vmax);aspect-ratio:4/3;z-index:2;border-radius:10px;opacity:.88;border:2px solid #fff5;touch-action:none}
+body.hide #cam{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+body.float #g,body.hide #g{position:fixed;inset:0;width:100%;height:100%}
+body.nocam #cam,body.nocam #bar{display:none}
 #g{flex:1;min-height:0;width:100%;display:block}
-#ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#fff;background:rgba(8,12,30,.92)}
-#ui h1{margin:0;font-size:28px}
-#ui p{margin:0;max-width:340px;font-size:14px;line-height:1.5;opacity:.85}
+#bar{position:fixed;right:8px;bottom:34px;z-index:3;display:flex;gap:6px}
+#bar button{width:auto;font-size:13px;padding:8px 10px;border-radius:10px;opacity:.85}
+#ui{position:fixed;inset:0;z-index:5;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;color:#fff;background:rgba(8,12,30,.92)}
+#ui h1{margin:0;font-size:26px}
+#ui p{margin:0;max-width:360px;font-size:14px;line-height:1.5;opacity:.88}
 button{font-size:17px;padding:14px 22px;border:0;border-radius:14px;background:#ffd54a;color:#1a1a2e;font-weight:700;width:260px}
 button.s{background:#2d3a6b;color:#fff}
 #st{min-height:18px;font-size:13px;color:#ffb4a8}
-#ui{overflow:auto}
-@media (orientation:landscape){
-body{display:block}
-#cam{position:fixed;top:6px;left:6px;width:28vw;max-width:260px;height:auto;aspect-ratio:4/3;z-index:2;border-radius:10px;overflow:hidden;opacity:.85;pointer-events:none}
-#g{position:fixed;inset:0;width:100%;height:100%}
-#ui{padding:10px;gap:8px}#ui h1{font-size:22px}button{padding:10px 18px}
-}
-</style></head><body>
+</style></head><body class="top nocam">
 <div id="cam"><video id="v" playsinline muted></video><canvas id="ov"></canvas></div>
 <canvas id="g"></canvas>
+<div id="bar"><button id="b1" class="s">📷 Atas</button><button id="b2" class="s">🔍 Ukuran</button></div>
 <div id="ui">
 <h1 id="ti">🕹️ Stickman Marionette</h1>
-<p id="ds">Gerakkan kedua telunjukmu di depan kamera depan. Stickman tergantung di dua benang dari ujung jarimu. Kumpulkan koin kuning, hindari bola duri merah dan duri tanah. Nyawamu ada 3.</p>
+<p id="ds">Pakai 6 jari, 3 di tiap tangan: telunjuk menarik tangan stickman, jari tengah menarik badan, jari manis menarik kaki. Ambil koin dengan tangan atau kaki, tapi jangan sampai kepala dan badan kena bola duri merah atau duri tanah. Nyawa ada 3.</p>
 <button id="bc">📷 Main dengan Kamera</button>
 <button id="bt" class="s">👆 Mode Sentuh (2 jari)</button>
 <div id="st"></div>
 </div>
 <script>
-const $=id=>document.getElementById(id),cv=$('g'),cx=cv.getContext('2d'),ov=$('ov'),ox=ov.getContext('2d'),vid=$('v'),cam=$('cam');
+const $=id=>document.getElementById(id),cv=$('g'),cx=cv.getContext('2d'),ov=$('ov'),ox=ov.getContext('2d'),vid=$('v'),cam=$('cam'),bd=document.body;
 const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
-let W=0,H=0,mode='',lm=null,state='menu',lastVT=-1,last=0,t=0,seen=0,best=0;
-let A={x:0,y:0},B={x:0,y:0},TA={x:0,y:0},TB={x:0,y:0},P,V,hearts,coins,dist,inv,objs,spawn;
+const TIPS=[8,12,16],COL=['#ffd54a','#ff9f43','#ff6b9d'];
+// titik tubuh: 0 kepala,1 leher,2 pinggul,3 siku kiri,4 tangan kiri,5 siku kanan,6 tangan kanan,7 lutut kiri,8 kaki kiri,9 lutut kanan,10 kaki kanan
+const LK=[[0,1,14],[1,2,26],[1,3,14],[3,4,14],[1,5,14],[5,6,14],[2,7,16],[7,8,16],[2,9,16],[9,10,16]];
+// benang: [titik yang ditarik, panjang]  urutan: kiri(telunjuk,tengah,manis), kanan(telunjuk,tengah,manis)
+const RP=[[4,110],[1,95],[8,150],[6,110],[1,95],[10,150]];
+let W=0,H=0,u=1,mode='',lm=null,state='menu',lastVT=-1,last=0,t=0,seen=0,best=0,lay='',sz=1,pos=null;
+let PT,T,AN,hearts,coins,dist,inv,objs,spawn,detMs=10,detAt=0,fps=60;
 try{best=+localStorage.getItem('sm_best')||0}catch(e){}
 const touches=new Map();
 
-function resize(){const d=Math.min(devicePixelRatio||1,1.5);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);ov.width=cam.clientWidth;ov.height=cam.clientHeight}
+function resize(){const d=Math.min(devicePixelRatio||1,1.5);W=cv.clientWidth;H=cv.clientHeight;u=Math.max(.8,Math.min(1.8,H/380));cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);ov.width=cam.clientWidth;ov.height=cam.clientHeight}
 addEventListener('resize',resize);
+
+function setLay(l){
+  lay=l;bd.className=l+(mode==='cam'?'':' nocam');
+  bd.style.setProperty('--w',[16,24,34][sz]+'vmax');
+  if(l==='float'&&pos){cam.style.left=pos.l+'px';cam.style.top=pos.t+'px';cam.style.right='auto'}
+  else{cam.style.left=cam.style.top=cam.style.right=''}
+  $('b1').textContent={top:'📷 Atas',float:'📷 Melayang',hide:'📷 Sembunyi'}[l];
+  resize();
+}
+$('b1').onclick=()=>setLay({top:'float',float:'hide',hide:'top'}[lay]);
+$('b2').onclick=()=>{sz=(sz+1)%3;setLay(lay)};
+let dr=null;
+cam.addEventListener('pointerdown',e=>{if(lay!=='float')return;const r=cam.getBoundingClientRect();dr={x:e.clientX-r.left,y:e.clientY-r.top};cam.setPointerCapture(e.pointerId)});
+cam.addEventListener('pointermove',e=>{if(!dr)return;
+  const l=Math.max(0,Math.min(innerWidth-cam.offsetWidth,e.clientX-dr.x)),tp=Math.max(0,Math.min(innerHeight-cam.offsetHeight,e.clientY-dr.y));
+  pos={l,t:tp};cam.style.left=l+'px';cam.style.top=tp+'px';cam.style.right='auto'});
+['pointerup','pointercancel'].forEach(n=>cam.addEventListener(n,()=>dr=null));
 
 cv.addEventListener('pointerdown',e=>{touches.set(e.pointerId,e);cv.setPointerCapture(e.pointerId)});
 cv.addEventListener('pointermove',e=>{if(touches.has(e.pointerId))touches.set(e.pointerId,e)});
@@ -64,22 +87,30 @@ async function start(m){
   $('st').textContent='';
   try{if(m==='cam')await initCam()}catch(e){$('st').textContent='Kamera gagal: '+e.message+'. Coba Mode Sentuh.';return}
   try{navigator.wakeLock&&navigator.wakeLock.request('screen')}catch(e){}
-  mode=m;cam.style.display=m==='cam'?'block':'none';$('ui').style.display='none';resize();reset();state='play';
+  mode=m;$('ui').style.display='none';
+  if(m==='cam')setLay(lay||(matchMedia('(orientation:landscape)').matches?'float':'top'));
+  else{bd.className='top nocam';resize()}
+  reset();state='play';
 }
 
 function reset(){
   hearts=3;coins=0;dist=0;inv=0;objs=[];spawn=1;
-  P={x:W*.3,y:H*.5};V={x:0,y:0};
-  A={x:W*.3-20,y:20};B={x:W*.3+20,y:20};TA={...A};TB={...B};
+  const nx=W*.3,ny=H*.4;PT=[];
+  const add=(x,y)=>PT.push({x,y,px:x,py:y});
+  add(nx,ny-14*u);add(nx,ny);add(nx,ny+26*u);
+  for(const s of[-1,1]){add(nx+s*14*u,ny);add(nx+s*28*u,ny)}
+  for(const s of[-1,1]){add(nx+s*5*u,ny+42*u);add(nx+s*7*u,ny+58*u)}
+  T=[];for(const s of[-1,1])for(let k=0;k<3;k++)T.push({x:nx+s*40+(k-1)*14,y:20});
+  AN=T.map(p=>({...p}));
 }
 
-function setT(a){
-  if(!a.length)return;
-  if(a.length===1){TA={x:a[0].x-25,y:a[0].y};TB={x:a[0].x+25,y:a[0].y}}
-  else{TA=a[0];TB=a[a.length-1]}
+function setT(s){
+  if(!s.length)return;
+  let L=s[0],R=s[s.length-1];
+  if(s.length===1){L=L.map(p=>({x:p.x-25,y:p.y}));R=s[0].map(p=>({x:p.x+25,y:p.y}))}
+  T=[...L,...R];
 }
 
-let detMs=10,detAt=0,fps=60;
 function detect(){
   const now=performance.now();
   if(!lm||vid.readyState<2||vid.currentTime===lastVT||now-detAt<(detMs>14?66:0))return;
@@ -91,49 +122,55 @@ function detect(){
     ox.strokeStyle='#4ff';ox.lineWidth=2;ox.beginPath();
     for(const[i,j]of BONES){ox.moveTo(l[i].x*ov.width,l[i].y*ov.height);ox.lineTo(l[j].x*ov.width,l[j].y*ov.height)}
     ox.stroke();ox.fillStyle='#fff';
-    for(const p of l){ox.beginPath();ox.arc(p.x*ov.width,p.y*ov.height,2.5,0,7);ox.fill()}
-    ox.fillStyle='#fd4';ox.beginPath();ox.arc(l[8].x*ov.width,l[8].y*ov.height,7,0,7);ox.fill();
+    for(const p of l){ox.beginPath();ox.arc(p.x*ov.width,p.y*ov.height,2,0,7);ox.fill()}
+    TIPS.forEach((i,k)=>{ox.fillStyle=COL[k];ox.beginPath();ox.arc(l[i].x*ov.width,l[i].y*ov.height,7,0,7);ox.fill()});
   }
   if(!r.landmarks.length){seen++;return}
   seen=0;
-  const cl=v=>Math.min(1,Math.max(0,v));
-  setT(r.landmarks.map(l=>({x:1-l[8].x,y:l[8].y})).sort((a,b)=>a.x-b.x)
-    .map(h=>({x:cl((h.x-.05)/.9)*W,y:cl((h.y-.1)/.7)*H*.85})));
+  const cl=v=>Math.min(1,Math.max(0,v)),m=(l,i)=>({x:cl((1-l[i].x-.05)/.9)*W,y:cl((l[i].y-.1)/.7)*H*.85});
+  setT([...r.landmarks].sort((a,b)=>b[9].x-a[9].x).map(l=>TIPS.map(i=>m(l,i))));
 }
 
 function update(dt){
-  const f=Math.min(1,dt*22),L=H*.3,gy=H-28;
-  A.x+=(TA.x-A.x)*f;A.y+=(TA.y-A.y)*f;B.x+=(TB.x-B.x)*f;B.y+=(TB.y-B.y)*f;
-  let fx=0,fy=0;
-  for(const a of[A,B]){
-    const dx=a.x-P.x,dy=a.y-(P.y-22),d=Math.hypot(dx,dy)||1;
-    if(d>L){const k=(d-L)*70;fx+=dx/d*k;fy+=dy/d*k}
+  const f=Math.min(1,dt*22),gy=H-28;
+  for(let i=0;i<6;i++){AN[i].x+=(T[i].x-AN[i].x)*f;AN[i].y+=(T[i].y-AN[i].y)*f}
+  const dm=Math.pow(.25,dt),g=1500*dt*dt;
+  for(const p of PT){const vx=(p.x-p.px)*dm,vy=(p.y-p.py)*dm;p.px=p.x;p.py=p.y;p.x+=vx;p.y+=vy+g}
+  for(let it=0;it<6;it++){
+    for(let i=0;i<6;i++){
+      const p=PT[RP[i][0]],l=RP[i][1]*u,dx=AN[i].x-p.x,dy=AN[i].y-p.y,d=Math.hypot(dx,dy);
+      if(d>l){const k=(d-l)/d;p.x+=dx*k;p.y+=dy*k}
+    }
+    for(const p of PT){
+      if(p.y>gy){p.y=gy;p.py=gy;p.px+=(p.x-p.px)*.4}
+      if(p.y<4)p.y=4;
+      p.x=Math.min(W-6,Math.max(6,p.x));
+    }
+    for(const[a,b,l]of LK){
+      const p=PT[a],q=PT[b],dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy)||1,k=(d-l*u)/d*.5;
+      p.x+=dx*k;p.y+=dy*k;q.x-=dx*k;q.y-=dy*k;
+    }
   }
-  V.x+=fx*dt;V.y+=(fy+1300)*dt;
-  const dm=Math.pow(.3,dt);V.x*=dm;V.y*=dm;
-  P.x+=V.x*dt;P.y+=V.y*dt;
-  if(P.y>gy-30){P.y=gy-30;V.y*=-.3}
-  if(P.y<30){P.y=30;V.y=0}
-  P.x=Math.min(W-16,Math.max(16,P.x));
+  const h=PT[0],n=PT[1];h.x+=(n.x-h.x)*.3;h.y+=(n.y-14*u-h.y)*.3;
+  PT[7].x+=.5*u;PT[9].x+=.5*u;
 
   const sp=Math.min(200+dist*2.2,460);
   dist+=sp*dt/30;inv=Math.max(0,inv-dt);
-
   spawn-=dt;
   if(spawn<=0){
     spawn=Math.max(.55,1.3-dist/400)*(.7+Math.random()*.6);
     const r=Math.random(),x=W+30;
-    if(r<.45){const y=H*(.15+Math.random()*.5);for(let i=0;i<5;i++)objs.push({k:'c',x:x+i*34,y:y+Math.sin(i)*14,r:10})}
-    else if(r<.8)objs.push({k:'e',x,y:H*(.15+Math.random()*.55),r:15,ph:Math.random()*6,a:Math.random()*60});
-    else objs.push({k:'s',x,y:gy-12,r:13});
+    if(r<.45){const y=H*(.15+Math.random()*.5);for(let i=0;i<5;i++)objs.push({k:'c',x:x+i*34*u,y:y+Math.sin(i)*14*u,r:10*u})}
+    else if(r<.8)objs.push({k:'e',x,y:H*(.15+Math.random()*.55),r:15*u,ph:Math.random()*6,a:Math.random()*60});
+    else objs.push({k:'s',x,y:gy-13*u,r:13*u});
   }
   for(let i=objs.length-1;i>=0;i--){
     const o=objs[i];o.x-=sp*dt;
     if(o.k==='e')o.y+=Math.sin(t*3+o.ph)*o.a*dt;
-    const d=Math.hypot(o.x-P.x,o.y-P.y);
-    if(o.k==='c'&&d<o.r+16){coins++;objs.splice(i,1);continue}
-    if(o.k!=='c'&&d<o.r+14&&inv<=0){
-      hearts--;inv=1.5;V.y-=250;
+    if(o.k==='c'){
+      if(PT.some(p=>Math.hypot(o.x-p.x,o.y-p.y)<o.r+9*u)){coins++;objs.splice(i,1);continue}
+    }else if(inv<=0&&[0,1,2].some(j=>Math.hypot(o.x-PT[j].x,o.y-PT[j].y)<o.r+8*u)){
+      hearts--;inv=1.5;for(const p of PT)p.py+=8*u;
       if(hearts<=0){over();return}
     }
     if(o.x<-40)objs.splice(i,1);
@@ -149,10 +186,10 @@ function over(){
 }
 
 function draw(){
-  const L=H*.3,gy=H-28,off=dist*30;
+  const gy=H-28,off=dist*30;
   const g=cx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0b1026');g.addColorStop(1,'#5b3a73');
   cx.fillStyle=g;cx.fillRect(0,0,W,H);
-  cx.fillStyle='#f3e9b5';cx.beginPath();cx.arc(W*.8,H*.2,18,0,7);cx.fill();
+  cx.fillStyle='#f3e9b5';cx.beginPath();cx.arc(W*.8,H*.2,18*u,0,7);cx.fill();
   for(const[c,s,h,a]of[['#1d2450',.3,.35,.012],['#2c2a5e',.6,.22,.02]]){
     cx.fillStyle=c;cx.beginPath();cx.moveTo(0,H);
     for(let x=0;x<=W;x+=8)cx.lineTo(x,H-H*h-Math.sin((x+off*s)*a)*H*.08);
@@ -162,34 +199,30 @@ function draw(){
   cx.fillStyle='#8a6414';for(let x=-(off%24);x<W;x+=24)cx.fillRect(x,gy,3,10);
 
   for(const o of objs){
-    if(o.k==='c'){cx.fillStyle='#ffd54a';cx.beginPath();cx.arc(o.x,o.y,o.r,0,7);cx.fill();cx.fillStyle='#fff3b0';cx.beginPath();cx.arc(o.x-2,o.y-2,4,0,7);cx.fill()}
+    if(o.k==='c'){cx.fillStyle='#ffd54a';cx.beginPath();cx.arc(o.x,o.y,o.r,0,7);cx.fill();cx.fillStyle='#fff3b0';cx.beginPath();cx.arc(o.x-o.r*.2,o.y-o.r*.2,o.r*.4,0,7);cx.fill()}
     else if(o.k==='e'){
-      cx.strokeStyle='#ff5a4d';cx.lineWidth=3;cx.beginPath();
-      for(let i=0;i<8;i++){const a=i*Math.PI/4+t*2;cx.moveTo(o.x+Math.cos(a)*o.r,o.y+Math.sin(a)*o.r);cx.lineTo(o.x+Math.cos(a)*(o.r+7),o.y+Math.sin(a)*(o.r+7))}
+      cx.strokeStyle='#ff5a4d';cx.lineWidth=3*u;cx.beginPath();
+      for(let i=0;i<8;i++){const a=i*Math.PI/4+t*2;cx.moveTo(o.x+Math.cos(a)*o.r,o.y+Math.sin(a)*o.r);cx.lineTo(o.x+Math.cos(a)*o.r*1.5,o.y+Math.sin(a)*o.r*1.5)}
       cx.stroke();cx.fillStyle='#d62f28';cx.beginPath();cx.arc(o.x,o.y,o.r,0,7);cx.fill();
-    }else{cx.fillStyle='#b9b9c8';cx.beginPath();cx.moveTo(o.x-14,gy);cx.lineTo(o.x,gy-26);cx.lineTo(o.x+14,gy);cx.fill()}
+    }else{cx.fillStyle='#b9b9c8';cx.beginPath();cx.moveTo(o.x-o.r*1.1,gy);cx.lineTo(o.x,gy-o.r*2);cx.lineTo(o.x+o.r*1.1,gy);cx.fill()}
   }
 
-  // benang marionette
-  for(const[a,ox_]of[[A,-14],[B,14]]){
-    const px=P.x+ox_,py=P.y-22,d=Math.hypot(a.x-px,a.y-py),sag=Math.max(0,L-d)*.7;
-    cx.strokeStyle='rgba(255,255,255,.75)';cx.lineWidth=1.5;cx.beginPath();cx.moveTo(a.x,a.y);
-    cx.quadraticCurveTo((a.x+px)/2,(a.y+py)/2+sag,px,py);cx.stroke();
-    cx.fillStyle='#ffd54a';cx.beginPath();cx.arc(a.x,a.y,5,0,7);cx.fill();
+  // benang: warna sesuai jari (telunjuk, tengah, manis)
+  for(let i=0;i<6;i++){
+    const a=AN[i],p=PT[RP[i][0]],d=Math.hypot(a.x-p.x,a.y-p.y),sag=Math.max(0,RP[i][1]*u-d)*.7;
+    cx.strokeStyle=COL[i%3];cx.globalAlpha=.8;cx.lineWidth=1.5;cx.beginPath();cx.moveTo(a.x,a.y);
+    cx.quadraticCurveTo((a.x+p.x)/2,(a.y+p.y)/2+sag,p.x,p.y);cx.stroke();cx.globalAlpha=1;
+    cx.fillStyle=COL[i%3];cx.beginPath();cx.arc(a.x,a.y,5,0,7);cx.fill();
   }
 
-  // stickman
+  // stickman bersendi
   if(inv<=0||Math.floor(t*12)%2){
-    cx.save();cx.translate(P.x,P.y);cx.rotate(Math.max(-.5,Math.min(.5,V.x/900)));
-    cx.strokeStyle='#fff';cx.lineWidth=4;cx.lineCap='round';
-    const sw=Math.sin(t*10)*Math.min(1,Math.hypot(V.x,V.y)/300)*8;
-    cx.beginPath();
-    cx.moveTo(0,-13);cx.lineTo(0,12);
-    cx.moveTo(0,-8);cx.lineTo(-14,-22);cx.moveTo(0,-8);cx.lineTo(14,-22);
-    cx.moveTo(0,12);cx.lineTo(-9+sw,30);cx.moveTo(0,12);cx.lineTo(9-sw,30);
-    cx.stroke();
-    cx.beginPath();cx.arc(0,-22,9,0,7);cx.stroke();
-    cx.restore();
+    cx.strokeStyle='#fff';cx.lineWidth=4*u;cx.lineCap='round';cx.lineJoin='round';cx.beginPath();
+    for(const c of[[0,1,2],[1,3,4],[1,5,6],[2,7,8],[2,9,10]]){
+      cx.moveTo(PT[c[0]].x,PT[c[0]].y);
+      for(let i=1;i<c.length;i++)cx.lineTo(PT[c[i]].x,PT[c[i]].y);
+    }
+    cx.stroke();cx.beginPath();cx.arc(PT[0].x,PT[0].y,8*u,0,7);cx.stroke();
   }
 
   cx.fillStyle='#fff';cx.font='bold 15px system-ui';cx.textBaseline='top';
@@ -204,11 +237,14 @@ function loop(ts){
   const raw=(ts-last)/1000,dt=Math.min(.033,raw||0);if(raw>0)fps+=(1/raw-fps)*.05;last=ts;t+=dt;
   if(state==='play'){
     if(mode==='cam')detect();
-    else{const r=cv.getBoundingClientRect();
-      setT([...touches.values()].map(e=>({x:e.clientX-r.left,y:Math.max(0,e.clientY-r.top-50)})).sort((a,b)=>a.x-b.x))}
+    else{
+      const r=cv.getBoundingClientRect();
+      setT([...touches.values()].map(e=>({x:e.clientX-r.left,y:Math.max(0,e.clientY-r.top-50)})).sort((a,b)=>a.x-b.x)
+        .map(p=>[{x:p.x-16,y:p.y},{x:p.x,y:p.y},{x:p.x+16,y:p.y}]));
+    }
     update(dt);
   }
-  if(W&&P)draw();
+  if(W&&PT)draw();
   requestAnimationFrame(loop);
 }
 $('bc').onclick=()=>start('cam');
