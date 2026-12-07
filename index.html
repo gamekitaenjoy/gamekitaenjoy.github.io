@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Stickman Marionette</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#0b1026">
+<style>
+html,body{margin:0;height:100%;background:#0b1026;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;font-family:system-ui,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh}
+#cam{position:relative;flex:0 0 40%;display:none;background:#000}
+#cam video,#cam canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1);object-fit:fill}
+#g{flex:1;min-height:0;width:100%;display:block}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#fff;background:rgba(8,12,30,.92)}
+#ui h1{margin:0;font-size:28px}
+#ui p{margin:0;max-width:340px;font-size:14px;line-height:1.5;opacity:.85}
+button{font-size:17px;padding:14px 22px;border:0;border-radius:14px;background:#ffd54a;color:#1a1a2e;font-weight:700;width:260px}
+button.s{background:#2d3a6b;color:#fff}
+#st{min-height:18px;font-size:13px;color:#ffb4a8}
+</style></head><body>
+<div id="cam"><video id="v" playsinline muted></video><canvas id="ov"></canvas></div>
+<canvas id="g"></canvas>
+<div id="ui">
+<h1 id="ti">🕹️ Stickman Marionette</h1>
+<p id="ds">Gerakkan kedua telunjukmu di depan kamera depan. Stickman tergantung di dua benang dari ujung jarimu. Kumpulkan koin kuning, hindari bola duri merah dan duri tanah. Nyawamu ada 3.</p>
+<button id="bc">📷 Main dengan Kamera</button>
+<button id="bt" class="s">👆 Mode Sentuh (2 jari)</button>
+<div id="st"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id),cv=$('g'),cx=cv.getContext('2d'),ov=$('ov'),ox=ov.getContext('2d'),vid=$('v'),cam=$('cam');
+const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+let W=0,H=0,mode='',lm=null,state='menu',lastVT=-1,last=0,t=0,seen=0,best=0;
+let A={x:0,y:0},B={x:0,y:0},TA={x:0,y:0},TB={x:0,y:0},P,V,hearts,coins,dist,inv,objs,spawn;
+try{best=+localStorage.getItem('sm_best')||0}catch(e){}
+const touches=new Map();
+
+function resize(){const d=Math.min(devicePixelRatio||1,2);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);ov.width=cam.clientWidth;ov.height=cam.clientHeight}
+addEventListener('resize',resize);
+
+cv.addEventListener('pointerdown',e=>{touches.set(e.pointerId,e);cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(touches.has(e.pointerId))touches.set(e.pointerId,e)});
+['pointerup','pointercancel'].forEach(n=>cv.addEventListener(n,e=>touches.delete(e.pointerId)));
+
+async function initCam(){
+  if(lm)return;
+  $('st').textContent='Memuat kamera dan model AI…';
+  vid.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480},audio:false});
+  await vid.play();
+  const {HandLandmarker:HL,FilesetResolver:FR}=await import(CDN+'/vision_bundle.mjs');
+  const fs=await FR.forVisionTasks(CDN+'/wasm');
+  const mk=d=>HL.createFromOptions(fs,{baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numHands:2});
+  try{lm=await mk('GPU')}catch(e){lm=await mk('CPU')}
+}
+
+async function start(m){
+  $('st').textContent='';
+  try{if(m==='cam')await initCam()}catch(e){$('st').textContent='Kamera gagal: '+e.message+'. Coba Mode Sentuh.';return}
+  try{navigator.wakeLock&&navigator.wakeLock.request('screen')}catch(e){}
+  mode=m;cam.style.display=m==='cam'?'block':'none';$('ui').style.display='none';resize();reset();state='play';
+}
+
+function reset(){
+  hearts=3;coins=0;dist=0;inv=0;objs=[];spawn=1;
+  P={x:W*.3,y:H*.5};V={x:0,y:0};
+  A={x:W*.3-20,y:20};B={x:W*.3+20,y:20};TA={...A};TB={...B};
+}
+
+function setT(a){
+  if(!a.length)return;
+  if(a.length===1){TA={x:a[0].x-25,y:a[0].y};TB={x:a[0].x+25,y:a[0].y}}
+  else{TA=a[0];TB=a[a.length-1]}
+}
+
+function detect(){
+  if(!lm||vid.readyState<2||vid.currentTime===lastVT)return;
+  lastVT=vid.currentTime;
+  const r=lm.detectForVideo(vid,performance.now());
+  ox.clearRect(0,0,ov.width,ov.height);
+  for(const l of r.landmarks){
+    ox.strokeStyle='#4ff';ox.lineWidth=2;ox.beginPath();
+    for(const[i,j]of BONES){ox.moveTo(l[i].x*ov.width,l[i].y*ov.height);ox.lineTo(l[j].x*ov.width,l[j].y*ov.height)}
+    ox.stroke();ox.fillStyle='#fff';
+    for(const p of l){ox.beginPath();ox.arc(p.x*ov.width,p.y*ov.height,2.5,0,7);ox.fill()}
+    ox.fillStyle='#fd4';ox.beginPath();ox.arc(l[8].x*ov.width,l[8].y*ov.height,7,0,7);ox.fill();
+  }
+  if(!r.landmarks.length){seen++;return}
+  seen=0;
+  const cl=v=>Math.min(1,Math.max(0,v));
+  setT(r.landmarks.map(l=>({x:1-l[8].x,y:l[8].y})).sort((a,b)=>a.x-b.x)
+    .map(h=>({x:cl((h.x-.05)/.9)*W,y:cl((h.y-.1)/.7)*H*.85})));
+}
+
+function update(dt){
+  const f=Math.min(1,dt*22),L=H*.3,gy=H-28;
+  A.x+=(TA.x-A.x)*f;A.y+=(TA.y-A.y)*f;B.x+=(TB.x-B.x)*f;B.y+=(TB.y-B.y)*f;
+  let fx=0,fy=0;
+  for(const a of[A,B]){
+    const dx=a.x-P.x,dy=a.y-(P.y-22),d=Math.hypot(dx,dy)||1;
+    if(d>L){const k=(d-L)*70;fx+=dx/d*k;fy+=dy/d*k}
+  }
+  V.x+=fx*dt;V.y+=(fy+1300)*dt;
+  const dm=Math.pow(.3,dt);V.x*=dm;V.y*=dm;
+  P.x+=V.x*dt;P.y+=V.y*dt;
+  if(P.y>gy-30){P.y=gy-30;V.y*=-.3}
+  if(P.y<30){P.y=30;V.y=0}
+  P.x=Math.min(W-16,Math.max(16,P.x));
+
+  const sp=Math.min(200+dist*2.2,460);
+  dist+=sp*dt/30;inv=Math.max(0,inv-dt);
+
+  spawn-=dt;
+  if(spawn<=0){
+    spawn=Math.max(.55,1.3-dist/400)*(.7+Math.random()*.6);
+    const r=Math.random(),x=W+30;
+    if(r<.45){const y=H*(.15+Math.random()*.5);for(let i=0;i<5;i++)objs.push({k:'c',x:x+i*34,y:y+Math.sin(i)*14,r:10})}
+    else if(r<.8)objs.push({k:'e',x,y:H*(.15+Math.random()*.55),r:15,ph:Math.random()*6,a:Math.random()*60});
+    else objs.push({k:'s',x,y:gy-12,r:13});
+  }
+  for(let i=objs.length-1;i>=0;i--){
+    const o=objs[i];o.x-=sp*dt;
+    if(o.k==='e')o.y+=Math.sin(t*3+o.ph)*o.a*dt;
+    const d=Math.hypot(o.x-P.x,o.y-P.y);
+    if(o.k==='c'&&d<o.r+16){coins++;objs.splice(i,1);continue}
+    if(o.k!=='c'&&d<o.r+14&&inv<=0){
+      hearts--;inv=1.5;V.y-=250;
+      if(hearts<=0){over();return}
+    }
+    if(o.x<-40)objs.splice(i,1);
+  }
+}
+
+function over(){
+  state='over';best=Math.max(best,dist);
+  try{localStorage.setItem('sm_best',best)}catch(e){}
+  $('ti').textContent='💥 Game Over';
+  $('ds').textContent='Jarak '+Math.floor(dist)+' m · Koin '+coins+' · Terbaik '+Math.floor(best)+' m';
+  $('ui').style.display='flex';
+}
+
+function draw(){
+  const L=H*.3,gy=H-28,off=dist*30;
+  const g=cx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0b1026');g.addColorStop(1,'#5b3a73');
+  cx.fillStyle=g;cx.fillRect(0,0,W,H);
+  cx.fillStyle='#f3e9b5';cx.beginPath();cx.arc(W*.8,H*.2,18,0,7);cx.fill();
+  for(const[c,s,h,a]of[['#1d2450',.3,.35,.012],['#2c2a5e',.6,.22,.02]]){
+    cx.fillStyle=c;cx.beginPath();cx.moveTo(0,H);
+    for(let x=0;x<=W;x+=8)cx.lineTo(x,H-H*h-Math.sin((x+off*s)*a)*H*.08);
+    cx.lineTo(W,H);cx.fill();
+  }
+  cx.fillStyle='#c9972b';cx.fillRect(0,gy,W,28);
+  cx.fillStyle='#8a6414';for(let x=-(off%24);x<W;x+=24)cx.fillRect(x,gy,3,10);
+
+  for(const o of objs){
+    if(o.k==='c'){cx.fillStyle='#ffd54a';cx.beginPath();cx.arc(o.x,o.y,o.r,0,7);cx.fill();cx.fillStyle='#fff3b0';cx.beginPath();cx.arc(o.x-2,o.y-2,4,0,7);cx.fill()}
+    else if(o.k==='e'){
+      cx.strokeStyle='#ff5a4d';cx.lineWidth=3;cx.beginPath();
+      for(let i=0;i<8;i++){const a=i*Math.PI/4+t*2;cx.moveTo(o.x+Math.cos(a)*o.r,o.y+Math.sin(a)*o.r);cx.lineTo(o.x+Math.cos(a)*(o.r+7),o.y+Math.sin(a)*(o.r+7))}
+      cx.stroke();cx.fillStyle='#d62f28';cx.beginPath();cx.arc(o.x,o.y,o.r,0,7);cx.fill();
+    }else{cx.fillStyle='#b9b9c8';cx.beginPath();cx.moveTo(o.x-14,gy);cx.lineTo(o.x,gy-26);cx.lineTo(o.x+14,gy);cx.fill()}
+  }
+
+  // benang marionette
+  for(const[a,ox_]of[[A,-14],[B,14]]){
+    const px=P.x+ox_,py=P.y-22,d=Math.hypot(a.x-px,a.y-py),sag=Math.max(0,L-d)*.7;
+    cx.strokeStyle='rgba(255,255,255,.75)';cx.lineWidth=1.5;cx.beginPath();cx.moveTo(a.x,a.y);
+    cx.quadraticCurveTo((a.x+px)/2,(a.y+py)/2+sag,px,py);cx.stroke();
+    cx.fillStyle='#ffd54a';cx.beginPath();cx.arc(a.x,a.y,5,0,7);cx.fill();
+  }
+
+  // stickman
+  if(inv<=0||Math.floor(t*12)%2){
+    cx.save();cx.translate(P.x,P.y);cx.rotate(Math.max(-.5,Math.min(.5,V.x/900)));
+    cx.strokeStyle='#fff';cx.lineWidth=4;cx.lineCap='round';
+    const sw=Math.sin(t*10)*Math.min(1,Math.hypot(V.x,V.y)/300)*8;
+    cx.beginPath();
+    cx.moveTo(0,-13);cx.lineTo(0,12);
+    cx.moveTo(0,-8);cx.lineTo(-14,-22);cx.moveTo(0,-8);cx.lineTo(14,-22);
+    cx.moveTo(0,12);cx.lineTo(-9+sw,30);cx.moveTo(0,12);cx.lineTo(9-sw,30);
+    cx.stroke();
+    cx.beginPath();cx.arc(0,-22,9,0,7);cx.stroke();
+    cx.restore();
+  }
+
+  cx.fillStyle='#fff';cx.font='bold 15px system-ui';cx.textBaseline='top';
+  cx.textAlign='left';cx.fillText('❤️'.repeat(Math.max(0,hearts))+'  ⭐ '+coins,10,8);
+  cx.textAlign='right';cx.fillText(Math.floor(dist)+' m · Terbaik '+Math.floor(best)+' m',W-10,8);
+  if(mode==='cam'&&seen>20){cx.textAlign='center';cx.fillText('Tunjukkan kedua tangan ke kamera ✋',W/2,H/2)}
+}
+
+function loop(ts){
+  const dt=Math.min(.033,(ts-last)/1000||0);last=ts;t+=dt;
+  if(state==='play'){
+    if(mode==='cam')detect();
+    else{const r=cv.getBoundingClientRect();
+      setT([...touches.values()].map(e=>({x:e.clientX-r.left,y:Math.max(0,e.clientY-r.top-50)})).sort((a,b)=>a.x-b.x))}
+    update(dt);
+  }
+  if(W&&P)draw();
+  requestAnimationFrame(loop);
+}
+$('bc').onclick=()=>start('cam');
+$('bt').onclick=()=>start('touch');
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+resize();requestAnimationFrame(loop);
+</script>
+</body></html>
