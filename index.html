@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Stickman Marionette</title>
 <link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#0b1026">
 <style>
@@ -15,6 +15,13 @@ body{display:flex;flex-direction:column;height:100dvh}
 button{font-size:17px;padding:14px 22px;border:0;border-radius:14px;background:#ffd54a;color:#1a1a2e;font-weight:700;width:260px}
 button.s{background:#2d3a6b;color:#fff}
 #st{min-height:18px;font-size:13px;color:#ffb4a8}
+#ui{overflow:auto}
+@media (orientation:landscape){
+body{display:block}
+#cam{position:fixed;top:6px;left:6px;width:28vw;max-width:260px;height:auto;aspect-ratio:4/3;z-index:2;border-radius:10px;overflow:hidden;opacity:.85;pointer-events:none}
+#g{position:fixed;inset:0;width:100%;height:100%}
+#ui{padding:10px;gap:8px}#ui h1{font-size:22px}button{padding:10px 18px}
+}
 </style></head><body>
 <div id="cam"><video id="v" playsinline muted></video><canvas id="ov"></canvas></div>
 <canvas id="g"></canvas>
@@ -35,7 +42,7 @@ let A={x:0,y:0},B={x:0,y:0},TA={x:0,y:0},TB={x:0,y:0},P,V,hearts,coins,dist,inv,
 try{best=+localStorage.getItem('sm_best')||0}catch(e){}
 const touches=new Map();
 
-function resize(){const d=Math.min(devicePixelRatio||1,2);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);ov.width=cam.clientWidth;ov.height=cam.clientHeight}
+function resize(){const d=Math.min(devicePixelRatio||1,1.5);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);ov.width=cam.clientWidth;ov.height=cam.clientHeight}
 addEventListener('resize',resize);
 
 cv.addEventListener('pointerdown',e=>{touches.set(e.pointerId,e);cv.setPointerCapture(e.pointerId)});
@@ -45,7 +52,7 @@ cv.addEventListener('pointermove',e=>{if(touches.has(e.pointerId))touches.set(e.
 async function initCam(){
   if(lm)return;
   $('st').textContent='Memuat kamera dan model AI…';
-  vid.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480},audio:false});
+  vid.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:360},frameRate:{ideal:30}},audio:false});
   await vid.play();
   const {HandLandmarker:HL,FilesetResolver:FR}=await import(CDN+'/vision_bundle.mjs');
   const fs=await FR.forVisionTasks(CDN+'/wasm');
@@ -72,10 +79,13 @@ function setT(a){
   else{TA=a[0];TB=a[a.length-1]}
 }
 
+let detMs=10,detAt=0,fps=60;
 function detect(){
-  if(!lm||vid.readyState<2||vid.currentTime===lastVT)return;
-  lastVT=vid.currentTime;
-  const r=lm.detectForVideo(vid,performance.now());
+  const now=performance.now();
+  if(!lm||vid.readyState<2||vid.currentTime===lastVT||now-detAt<(detMs>14?66:0))return;
+  lastVT=vid.currentTime;detAt=now;
+  const r=lm.detectForVideo(vid,now);
+  detMs=detMs*.8+(performance.now()-now)*.2;
   ox.clearRect(0,0,ov.width,ov.height);
   for(const l of r.landmarks){
     ox.strokeStyle='#4ff';ox.lineWidth=2;ox.beginPath();
@@ -186,10 +196,12 @@ function draw(){
   cx.textAlign='left';cx.fillText('❤️'.repeat(Math.max(0,hearts))+'  ⭐ '+coins,10,8);
   cx.textAlign='right';cx.fillText(Math.floor(dist)+' m · Terbaik '+Math.floor(best)+' m',W-10,8);
   if(mode==='cam'&&seen>20){cx.textAlign='center';cx.fillText('Tunjukkan kedua tangan ke kamera ✋',W/2,H/2)}
+  cx.globalAlpha=.55;cx.font='11px system-ui';cx.textAlign='center';
+  cx.fillText(Math.round(fps)+' FPS'+(mode==='cam'?' · AI '+Math.round(detMs)+' ms':''),W/2,10);cx.globalAlpha=1;
 }
 
 function loop(ts){
-  const dt=Math.min(.033,(ts-last)/1000||0);last=ts;t+=dt;
+  const raw=(ts-last)/1000,dt=Math.min(.033,raw||0);if(raw>0)fps+=(1/raw-fps)*.05;last=ts;t+=dt;
   if(state==='play'){
     if(mode==='cam')detect();
     else{const r=cv.getBoundingClientRect();
